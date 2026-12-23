@@ -71,12 +71,24 @@ function tone(f,at,dur,type='sine',vol=.2,out=master,attack=.01){
   o.connect(g);g.connect(out);o.start(t);o.stop(t+dur+.05);
 }
 const hz=n=>440*Math.pow(2,(n-69)/12);
+function sleigh(at,vol){
+  const n=ac.sampleRate*.09|0,buf=ac.createBuffer(1,n,ac.sampleRate),d=buf.getChannelData(0);
+  for(let k=0;k<n;k++)d[k]=(Math.random()*2-1)*Math.pow(1-k/n,3);
+  const src=ac.createBufferSource(),f=ac.createBiquadFilter();src.buffer=buf;f.type='bandpass';f.frequency.value=8000;f.Q.value=2;
+  const g=ac.createGain();g.gain.value=vol;src.connect(f);f.connect(g);g.connect(music);src.start(ac.currentTime+at);
+}
 function startMusic(){
   stopMusic(); music=ac.createGain(); music.connect(master);
-  const mel=[62,69,69,67,69,72,74,0,74,72,69,67,65,67,69,0,62,69,69,67,69,74,77,0,76,74,72,69,67,64,62,0], bass=[38,38,36,36,38,38,41,36], step=.22;
-  const bar=()=>{mel.forEach((n,k)=>{if(n)tone(hz(n),k*step,.3,'triangle',.14,music)});
-    for(let k=0;k<32;k++){tone(hz(bass[k>>2]+(k%2?12:0)),k*step,.18,'sawtooth',.04,music); if(k%4==0)tone(70,k*step,.2,'sine',.25,music)}};
-  bar(); loop=setInterval(bar,32*step*1000);
+  // "Jingle Bells" chorus (1857): [note, length in half-beats]
+  const a=[[76,2],[76,2],[76,4],[76,2],[76,2],[76,4],[76,2],[79,2],[72,3],[74,1],[76,8],[77,2],[77,2],[77,3],[77,1],[77,2],[76,2],[76,2],[76,1],[76,1]];
+  const mel=[...a,[76,2],[74,2],[74,2],[76,2],[74,4],[79,4],...a,[79,2],[79,2],[77,2],[74,2],[72,8]];
+  const bass=[48,48,48,48,53,48,50,55,48,48,48,48,53,48,55,48], step=.16;
+  const loopOnce=()=>{let t=0;
+    mel.forEach(([n,len])=>{const d=len*step*.95;tone(hz(n),t*step,d,'triangle',.18,music);tone(hz(n+12),t*step,d*.7,'sine',.05,music);t+=len});
+    bass.forEach((r,bar)=>{for(let q=0;q<4;q++){const at=(bar*8+q*2)*step;
+      tone(hz(q%2?r+7:r),at,.26,'triangle',.14,music);
+      sleigh(at,.25);sleigh(at+step,.12)}})};
+  loopOnce(); loop=setInterval(loopOnce,128*step*1000);
 }
 function stopMusic(){clearInterval(loop); if(music){music.disconnect();music=null}}
 function trumpet(){[[67,0,.18],[72,.18,.18],[76,.36,.18],[79,.54,.45],[76,1,.18],[79,1.18,1.1]].forEach(([n,a,d])=>{
