@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Christmas Puzzle Party</title>
+<link href="https://fonts.googleapis.com/css2?family=Mountains+of+Christmas:wght@700&family=Chewy&family=Lora:ital@1&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box;margin:0}
+body{min-height:100vh;background:#0f3b32;color:#fdf8ee;font-family:Lora,Georgia,serif;display:flex;flex-wrap:wrap;gap:5vw;align-items:center;justify-content:center;padding:3vh 3vw}
+#card{--s:min(92vw,90vh);width:var(--s);height:var(--s);perspective:1600px;container-type:inline-size}
+#inner{position:relative;width:100%;height:100%;transform-style:preserve-3d;transition:transform 1.2s}
+.flip #inner{transform:rotateY(180deg)}
+.face{position:absolute;inset:0;backface-visibility:hidden;-webkit-backface-visibility:hidden;border:8px solid #e8b84a;border-radius:18px;overflow:hidden;background:#082720}
+#back{transform:rotateY(180deg);background:#fdf8ee;color:#3a1418;display:flex;align-items:center;justify-content:center;text-align:center;padding:6%;border-color:#b3202e}
+#riddle{white-space:pre-line;font-style:italic;font-size:4.1cqw;line-height:1.55}
+.tile{position:absolute;width:33.333%;height:33.333%;background-size:300% 300%;border:2px solid #082720;cursor:grab;touch-action:none;user-select:none;transition:left .15s,top .15s;padding:0}
+.tile.drag{transition:none;cursor:grabbing;z-index:2}
+.tile span{display:none;position:absolute;top:4px;left:6px;background:#000a;color:#fff;border-radius:6px;padding:0 8px;font:700 20px sans-serif}
+.nums .tile span{display:block}
+#side{width:min(92vw,420px);text-align:center;display:flex;flex-direction:column;gap:2.5vh;align-items:center}
+h1{font:700 clamp(36px,4vw,56px) 'Mountains of Christmas',cursive;color:#e8b84a}
+#time{font:56px Chewy,cursive;font-variant-numeric:tabular-nums}
+#preview{width:150px;height:150px;border-radius:10px}
+button.b{font:26px Chewy,cursive;background:#b3202e;color:#fff;border:3px solid #e8b84a;border-radius:40px;padding:10px 34px;cursor:pointer}
+.small{display:flex;gap:14px}.small button{background:none;border:0;color:#a9c9bd;cursor:pointer;font:15px Georgia,serif;text-decoration:underline}
+#name{font:clamp(54px,6vw,92px)/1.1 Chewy,cursive;color:#ffd666;text-shadow:4px 4px 0 #b3202e;animation:pop .8s cubic-bezier(.2,2,.4,1)}
+@keyframes pop{from{transform:scale(0) rotate(-20deg)}}
+[hidden]{display:none!important}
+canvas{position:fixed;inset:0;pointer-events:none}
+@media(prefers-reduced-motion:reduce){#inner{transition:none}#name{animation:none}}
+#score{position:absolute;inset:0;z-index:3;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;background:#082720d9;font:7cqw Chewy,cursive}
+#score b{font-size:24cqw;color:#ffd666;line-height:1.2}
+</style></head><body>
+<div id="card"><div id="inner"><div class="face" id="board"></div><div class="face" id="back"><p id="riddle"></p></div></div></div>
+<div id="side">
+<h1>Christmas Puzzle Party</h1>
+<div id="count">Loading…</div>
+<div id="time">03:00</div>
+<img id="preview" alt="Finished picture">
+<button class="b" id="start" hidden>Start</button>
+<button class="b" id="who" hidden>Who am I?</button>
+<div id="name" hidden></div>
+<button class="b" id="next" hidden>Next</button>
+<div class="small"><button id="numBtn">Show numbers</button><button id="muteBtn">Mute sound</button><button id="solveBtn">Solve for me</button></div>
+</div>
+<canvas id="fx"></canvas>
+<script>
+const SHUFFLE_MOVES = 25; // lower = easier puzzle
+const PUZZLE_SECONDS = 180, RIDDLE_SECONDS = 30;
+const $ = id => document.getElementById(id);
+let people=[], i=0, order=[], playing=false, tick, pic='', timeouts=[];
+
+function parseCSV(s){
+  const rows=[]; let row=[],c='',q=false;
+  s=s.replace(/^\uFEFF/,'').replace(/\r/g,'');
+  for(let k=0;k<s.length;k++){const ch=s[k];
+    if(q){if(ch=='"'){if(s[k+1]=='"'){c+='"';k++}else q=false}else c+=ch}
+    else if(ch=='"')q=true;
+    else if(ch==','){row.push(c);c=''}
+    else if(ch=='\n'){row.push(c);rows.push(row);row=[];c=''}
+    else c+=ch}
+  if(c||row.length){row.push(c);rows.push(row)}
+  return rows.slice(1).filter(r=>r[0]&&r[0].trim()).map(r=>({name:r[0].trim(),riddle:(r[1]||'').trim()}));
+}
+
+// ---------- sound (generated in the browser, no audio files) ----------
+let ac, master, music, muted=false, loop;
+function audio(){ if(!ac){ac=new (window.AudioContext||window.webkitAudioContext)();master=ac.createGain();master.gain.value=muted?0:1;master.connect(ac.destination)} ac.resume(); }
+function tone(f,at,dur,type='sine',vol=.2,out=master,attack=.01){
+  const o=ac.createOscillator(),g=ac.createGain(),t=ac.currentTime+at;
+  o.type=type;o.frequency.value=f;
+  g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(vol,t+attack);g.gain.exponentialRampToValueAtTime(.0001,t+dur);
+  o.connect(g);g.connect(out);o.start(t);o.stop(t+dur+.05);
+}
+const hz=n=>440*Math.pow(2,(n-69)/12);
+function startMusic(){
+  stopMusic(); music=ac.createGain(); music.connect(master);
+  const mel=[62,69,69,67,69,72,74,0,74,72,69,67,65,67,69,0,62,69,69,67,69,74,77,0,76,74,72,69,67,64,62,0], bass=[38,38,36,36,38,38,41,36], step=.22;
+  const bar=()=>{mel.forEach((n,k)=>{if(n)tone(hz(n),k*step,.3,'triangle',.14,music)});
+    for(let k=0;k<32;k++){tone(hz(bass[k>>2]+(k%2?12:0)),k*step,.18,'sawtooth',.04,music); if(k%4==0)tone(70,k*step,.2,'sine',.25,music)}};
+  bar(); loop=setInterval(bar,32*step*1000);
+}
+function stopMusic(){clearInterval(loop); if(music){music.disconnect();music=null}}
+function trumpet(){[[67,0,.18],[72,.18,.18],[76,.36,.18],[79,.54,.45],[76,1,.18],[79,1.18,1.1]].forEach(([n,a,d])=>{
+  const f=ac.createBiquadFilter();f.type='lowpass';f.frequency.value=2600;f.connect(master);
+  tone(hz(n),a,d,'sawtooth',.16,f,.04);tone(hz(n)*1.005,a,d,'square',.05,f,.04)})}
+function chimes(){[81,88,84,87,80,92,83].forEach((n,k)=>{tone(hz(n),k*.35,2.5,'sine',.1);tone(hz(n)*2.76,k*.35,1.5,'sine',.03)})}
+function gong(){[1,1.48,2.09,2.56,3.14,4.2,5.4].forEach((r,k)=>tone(98*r,0,6-k*.6,'sine',.28/(1+k*.5)));tone(101,0,5,'sine',.2);tone(52,0,4,'triangle',.3)}
+
+// ---------- puzzle ----------
+function loadImage(name,exts=['jpg','jpeg','png','JPG','PNG']){
+  return new Promise((ok,no)=>{ if(!exts.length)return no();
+    const im=new Image();
+    im.onload=()=>{const s=Math.min(im.width,im.height),c=document.createElement('canvas');c.width=c.height=900;
+      c.getContext('2d').drawImage(im,(im.width-s)/2,(im.height-s)*.25,s,s,0,0,900,900);ok(c.toDataURL('image/jpeg',.9))};
+    im.onerror=()=>loadImage(name,exts.slice(1)).then(ok,no);
+    im.src='images/'+encodeURIComponent(name)+'.'+exts[0];
+  });
+}
+function draw(){
+  order.forEach((piece,pos)=>{
+    if(piece==8 && playing){const e=$('p8');if(e)e.hidden=true;return}
+    const e=$('p'+piece);e.hidden=false;
+    e.style.left=(pos%3)*33.333+'%';e.style.top=Math.floor(pos/3)*33.333+'%';
+  });
+}
+function neighbours(p){return [p%3>0?p-1:-1,p%3<2?p+1:-1,p-3,p+3].filter(n=>n>=0&&n<9)}
+function swap(a,b){[order[a],order[b]]=[order[b],order[a]]}
+function move(pos){
+  if(!playing)return; const gap=order.indexOf(8);
+  if(!neighbours(gap).includes(pos))return;
+  swap(gap,pos);tone(520,0,.07,'triangle',.12);draw();
+  if(order.every((v,k)=>v==k))solved();
+}
+function drag(b,n){
+  let d=null;
+  b.onpointerdown=e=>{
+    if(!playing)return;
+    const pos=order.indexOf(n), gap=order.indexOf(8);
+    if(!neighbours(gap).includes(pos))return;
+    d={x:e.clientX,y:e.clientY,dx:gap%3-pos%3,dy:(gap/3|0)-(pos/3|0),pos,f:0};
+    b.setPointerCapture(e.pointerId);b.classList.add('drag');
+  };
+  b.onpointermove=e=>{
+    if(!d||!playing)return;
+    d.f=Math.max(0,Math.min(1,((e.clientX-d.x)*d.dx+(e.clientY-d.y)*d.dy)/b.offsetWidth));
+    b.style.left=(d.pos%3+d.dx*d.f)*33.333+'%';b.style.top=((d.pos/3|0)+d.dy*d.f)*33.333+'%';
+  };
+  b.onpointerup=b.onpointercancel=e=>{
+    if(!d)return;
+    const {pos,f}=d;d=null;b.classList.remove('drag');
+    if(!playing)return;
+    if(e.type=='pointerup'&&f>.3)move(pos);else draw();
+  };
+}
+function countdown(seconds,done){
+  clearInterval(tick);const end=performance.now()+seconds*1000;
+  const paint=()=>{const s=Math.max(0,Math.ceil((end-performance.now())/1000));
+    $('time').textContent=fmt(s);if(!s){clearInterval(tick);done()}};
+  paint();tick=setInterval(paint,100);
+}
+const fmt=s=>String(s/60|0).padStart(2,'0')+':'+String(s%60).padStart(2,'0');
+function reveal(){
+  if(!$('name').hidden)return;
+  clearInterval(tick);audio();gong();$('who').hidden=true;
+  $('name').textContent=people[i].name;$('name').hidden=false;$('next').hidden=false;confetti();
+}
+async function show(){
+  timeouts.forEach(clearTimeout);timeouts=[];clearInterval(tick);stopMusic();playing=false;
+  const p=people[i];
+  $('card').classList.remove('flip');$('board').innerHTML='';
+  ['who','name','next','start'].forEach(x=>$(x).hidden=true);
+  $('time').textContent=fmt(PUZZLE_SECONDS);$('count').textContent=`Puzzle ${i+1} of ${people.length}`;
+  $('riddle').textContent=p.riddle;$('preview').hidden=true;
+  try{pic=await loadImage(p.name)}catch(e){$('count').textContent=`Missing picture for puzzle ${i+1}. Check the file name in the images folder matches the CSV.`;$('next').hidden=false;return}
+  $('preview').src=pic;$('preview').hidden=false;
+  order=[0,1,2,3,4,5,6,7,8];
+  order.forEach(n=>{const b=document.createElement('button');b.className='tile';b.id='p'+n;b.setAttribute('aria-label','Tile '+(n+1));
+    b.style.backgroundImage=`url(${pic})`;b.style.backgroundPosition=`${(n%3)*50}% ${Math.floor(n/3)*50}%`;
+    b.innerHTML=`<span>${n+1}</span>`;drag(b,n);$('board').appendChild(b)});
+  draw();$('start').hidden=false;
+}
+function start(){
+  audio();let prev=-1;
+  do{for(let k=0;k<SHUFFLE_MOVES;k++){const g=order.indexOf(8),o=neighbours(g).filter(n=>n!=prev);swap(g,o[Math.random()*o.length|0]);prev=g}}
+  while(order.every((v,k)=>v==k));
+  playing=true;draw();$('start').hidden=true;startMusic();countdown(PUZZLE_SECONDS,()=>solved(false));
+}
+function solved(won=true){
+  playing=false;clearInterval(tick);stopMusic();if(won)order=[0,1,2,3,4,5,6,7,8];draw();
+  document.querySelectorAll('.drag').forEach(e=>e.classList.remove('drag'));
+  if(won){trumpet();confetti();$('count').textContent='Well done!'}
+  else{$('count').textContent='Sorry, time’s up!';
+    const score=order.filter((v,k)=>v!=8&&v==k).length;
+    $('board').insertAdjacentHTML('beforeend',`<div id="score">Your score<b>${score} / 8</b>tiles in the right place</div>`);tone(196,0,.5,'sawtooth',.12);tone(147,.45,1.2,'sawtooth',.12)}
+  timeouts=[setTimeout(()=>{$('card').classList.add('flip');$('preview').hidden=true;chimes();$('who').hidden=false;countdown(RIDDLE_SECONDS,reveal)},won?2600:5000)];
+}
+function confetti(){
+  const c=$('fx'),x=c.getContext('2d');c.width=innerWidth;c.height=innerHeight;
+  const bits=Array.from({length:260},()=>({x:Math.random()*c.width,y:-Math.random()*c.height,v:3+Math.random()*5,a:Math.random()*6,col:['#e8b84a','#ff4d5e','#fff','#4ade80','#60a5fa'][Math.random()*5|0]}));
+  const end=performance.now()+5000;
+  (function f(){x.clearRect(0,0,c.width,c.height);if(performance.now()>end)return;
+    bits.forEach(b=>{b.y+=b.v;b.a+=.1;x.fillStyle=b.col;x.fillRect(b.x+Math.sin(b.a)*20,b.y,10,14*Math.abs(Math.cos(b.a)))});requestAnimationFrame(f)})();
+}
+$('start').onclick=start;
+$('who').onclick=reveal;
+$('next').onclick=()=>{
+  if(i<people.length-1){i++;show()}
+  else if($('next').textContent=='Play again'){i=0;$('next').textContent='Next';show()}
+  else{$('name').textContent='Merry Christmas!';$('name').hidden=false;$('next').textContent='Play again'}
+};
+$('numBtn').onclick=()=>{const on=$('board').classList.toggle('nums');$('numBtn').textContent=on?'Hide numbers':'Show numbers'};
+$('muteBtn').onclick=()=>{muted=!muted;if(master)master.gain.value=muted?0:1;$('muteBtn').textContent=muted?'Unmute sound':'Mute sound'};
+$('solveBtn').onclick=()=>{if(playing)solved()};
+addEventListener('keydown',e=>{const d={ArrowLeft:[1,0],ArrowRight:[-1,0],ArrowUp:[0,1],ArrowDown:[0,-1]}[e.key];if(!d||!playing)return;
+  e.preventDefault();const g=order.indexOf(8),x=g%3+d[0],y=(g/3|0)+d[1];if(x>=0&&x<3&&y>=0&&y<3)move(y*3+x)});
+fetch('riddles.csv',{cache:'no-store'}).then(r=>{if(!r.ok)throw 0;return r.text()}).then(s=>{people=parseCSV(s);if(!people.length)throw 0;show()})
+  .catch(()=>$('count').textContent='Could not read riddles.csv. Upload the whole folder to your host, then open the web link.');
+</script></body></html>
